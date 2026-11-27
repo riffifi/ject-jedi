@@ -1,0 +1,41 @@
+import "@native/media" as native
+
+export fn midi_info(path)
+    return native.midi_info(path)
+end
+
+export fn open_player(path)
+    return native.audio_open(path)
+end
+
+export fn playback(command="status", offset_ms=0)
+    return native.audio_control(command, offset_ms)
+end
+
+export fn close_player()
+    native.audio_close()
+end
+
+export fn open_screen()
+    native.screen_open()
+end
+
+export fn screen_size()
+    return native.screen_size()
+end
+
+export fn draw(frame)
+    native.screen_draw(frame)
+end
+
+export fn poll(timeout_ms=0)
+    return native.screen_poll(timeout_ms)
+end
+
+export fn close_screen()
+    native.screen_close()
+end
+
+export fn cell_width(text)
+    return native.cell_width(text)
+end
