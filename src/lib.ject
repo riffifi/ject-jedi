@@ -1,4 +1,4 @@
-import "@native/media" as native
+import "@native/jedi" as native
 
 export fn midi_info(path)
     return native.midi_info(path)

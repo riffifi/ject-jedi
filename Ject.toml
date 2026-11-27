@@ -1,6 +1,6 @@
 [package]
-name = "media"
-version = "0.1.0"
+name = "jedi"
+version = "0.2.0"
 edition = "2026"
 entry = "src/lib.ject"
 
@@ -8,4 +8,4 @@ entry = "src/lib.ject"
 language = "rust"
 path = "native"
 abi = "ject-native-1"
-library = "media"
+library = "jedi"

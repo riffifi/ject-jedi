@@ -82,12 +82,12 @@ fn call(function: &str, args: Vec<Value>) -> Result<Value, String> {
             });
             Ok(Value::Null)
         }
-        _ => Err(format!("Unknown media function {function}")),
+        _ => Err(format!("Unknown Jedi function {function}")),
     }
 }
 
 ject_native::ject_plugin!(
-    "media",
+    "jedi",
     [
         "midi_info",
         "cell_width",
