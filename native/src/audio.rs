@@ -3,9 +3,13 @@ use cpal::{
     traits::{DeviceTrait, HostTrait, StreamTrait},
     Device, FromSample, SampleFormat, SizedSample, Stream, StreamConfig,
 };
+use rustysynth::{SoundFont, Synthesizer, SynthesizerSettings};
 use serde_json::{json, Value};
 use std::{
     f32::consts::TAU,
+    fs::File,
+    io::BufReader,
+    path::Path,
     sync::{Arc, Mutex},
 };
 
@@ -26,6 +30,7 @@ struct Transport {
     event: usize,
     playing: bool,
     voices: Vec<Voice>,
+    synth: Option<Synthesizer>,
     error: Option<String>,
 }
 
@@ -38,6 +43,7 @@ impl Transport {
             event: 0,
             playing: false,
             voices: Vec::with_capacity(64),
+            synth: None,
             error: None,
         }
     }
@@ -47,8 +53,12 @@ impl Transport {
     }
 
     fn seek(&mut self, seconds: f64) {
-        self.frame = (seconds.clamp(0.0, self.song.duration) * f64::from(self.rate)) as u64;
+        let target = seconds.clamp(0.0, self.song.duration) * f64::from(self.rate);
+        self.frame = target.ceil() as u64;
         self.event = 0;
+        if let Some(synth) = &mut self.synth {
+            synth.reset();
+        }
         self.voices.clear();
         while let Some(&(time, message)) = self.song.events.get(self.event) {
             if time >= self.seconds() {
@@ -61,6 +71,20 @@ impl Transport {
     }
 
     fn apply(&mut self, message: Message) {
+        if let Some(synth) = &mut self.synth {
+            let (channel, command, first, second) = match message {
+                Message::On(channel, key, velocity) => (channel, 0x90, key, velocity),
+                Message::Off(channel, key) => (channel, 0x80, key, 0),
+                Message::Silence(channel, controller) => (channel, 0xb0, controller, 0),
+                Message::Channel(channel, command, first, second) => {
+                    (channel, command, first, second)
+                }
+            };
+            synth.process_midi_message(channel.into(), command.into(), first.into(), second.into());
+        }
+        if self.synth.is_some() {
+            self.voices.retain(|voice| !voice.released);
+        }
         match message {
             Message::On(channel, key, velocity) => {
                 self.voices
@@ -86,19 +110,20 @@ impl Transport {
                     }
                 }
             }
-            Message::Silence(channel) => self.voices.retain(|voice| voice.channel != channel),
+            Message::Silence(channel, _) => self.voices.retain(|voice| voice.channel != channel),
+            Message::Channel(..) => {}
         }
     }
 
-    fn next(&mut self) -> f32 {
+    fn next(&mut self) -> [f32; 2] {
         if !self.playing {
-            return 0.0;
+            return [0.0; 2];
         }
         let seconds = self.seconds();
         if seconds >= self.song.duration {
             self.playing = false;
             self.voices.clear();
-            return 0.0;
+            return [0.0; 2];
         }
         while let Some(&(time, message)) = self.song.events.get(self.event) {
             if time > seconds {
@@ -106,6 +131,13 @@ impl Transport {
             }
             self.apply(message);
             self.event += 1;
+        }
+        self.frame += 1;
+        if let Some(synth) = &mut self.synth {
+            let mut left = [0.0];
+            let mut right = [0.0];
+            synth.render(&mut left, &mut right);
+            return [left[0].clamp(-1.0, 1.0), right[0].clamp(-1.0, 1.0)];
         }
         let mut sample = 0.0;
         for voice in &mut self.voices {
@@ -121,8 +153,7 @@ impl Transport {
         }
         self.voices
             .retain(|voice| !voice.released || voice.envelope > 0.0);
-        self.frame += 1;
-        (sample * 0.12).tanh()
+        [(sample * 0.12).tanh(); 2]
     }
 
     fn status(&self) -> Value {
@@ -148,7 +179,7 @@ pub struct Player {
 }
 
 impl Player {
-    pub fn open(song: Song) -> Result<Self, String> {
+    pub fn open(song: Song, soundfont: Option<&Path>) -> Result<Self, String> {
         let device = cpal::default_host()
             .default_output_device()
             .ok_or("No default audio output device")?;
@@ -156,10 +187,19 @@ impl Player {
             .default_output_config()
             .map_err(|err| format!("Cannot configure audio output: {err}"))?;
         let config = output.config();
-        let state = Arc::new(Mutex::new(Transport::new(
-            song,
-            config.sample_rate.0 as f32,
-        )));
+        let mut transport = Transport::new(song, config.sample_rate.0 as f32);
+        if let Some(path) = soundfont {
+            let file = File::open(path)
+                .map_err(|error| format!("Cannot open SoundFont {}: {error}", path.display()))?;
+            let font = SoundFont::new(&mut BufReader::new(file))
+                .map_err(|error| format!("Cannot load SoundFont {}: {error}", path.display()))?;
+            let settings = SynthesizerSettings::new(config.sample_rate.0 as i32);
+            transport.synth = Some(
+                Synthesizer::new(&Arc::new(font), &settings)
+                    .map_err(|error| format!("Cannot initialize SoundFont synthesizer: {error}"))?,
+            );
+        }
+        let state = Arc::new(Mutex::new(transport));
         let stream = match output.sample_format() {
             SampleFormat::F32 => stream::<f32>(&device, &config, &state),
             SampleFormat::I16 => stream::<i16>(&device, &config, &state),
@@ -214,7 +254,12 @@ fn stream<T: SizedSample + FromSample<f32>>(
             move |output: &mut [T], _| {
                 if let Ok(mut state) = playing.lock() {
                     for frame in output.chunks_mut(channels) {
-                        frame.fill(T::from_sample(state.next()));
+                        let [left, right] = state.next();
+                        frame.fill(T::from_sample((left + right) * 0.5));
+                        if let [first, second, ..] = frame {
+                            *first = T::from_sample(left);
+                            *second = T::from_sample(right);
+                        }
                     }
                 } else {
                     output.fill(T::from_sample(0.0));
@@ -244,12 +289,12 @@ mod tests {
         };
         let mut transport = Transport::new(song, 48_000.0);
         transport.playing = true;
-        assert!((0..400).any(|_| transport.next().abs() > 0.01));
+        assert!((0..400).any(|_| transport.next()[0].abs() > 0.01));
         transport.seek(0.05);
         assert_eq!(transport.status()["active"], json!([69]));
         transport.seek(0.15);
         assert_eq!(transport.status()["active"], json!([]));
-        assert!((0..4000).all(|_| transport.next() == 0.0));
+        assert!((0..4000).all(|_| transport.next() == [0.0; 2]));
         assert!(!transport.playing);
     }
 }

@@ -31,7 +31,10 @@ fn call(function: &str, args: Vec<Value>) -> Result<Value, String> {
                 if player.is_some() {
                     return Err("Close the current audio player first".into());
                 }
-                *player = Some(audio::Player::open(song)?);
+                *player = Some(audio::Player::open(
+                    song,
+                    args.get(1).and_then(Value::as_str).map(Path::new),
+                )?);
                 Ok(info)
             })
         }

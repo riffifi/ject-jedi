@@ -6,7 +6,8 @@ use std::{fs, path::Path};
 pub enum Message {
     On(u8, u8, u8),
     Off(u8, u8),
-    Silence(u8),
+    Silence(u8, u8),
+    Channel(u8, u8, u8, u8),
 }
 
 #[derive(Default)]
@@ -92,7 +93,17 @@ impl Song {
                         MidiMessage::Controller { controller, .. }
                             if matches!(controller.as_int(), 120 | 123) =>
                         {
-                            Message::Silence(channel)
+                            Message::Silence(channel, controller.as_int())
+                        }
+                        MidiMessage::Controller { controller, value } => {
+                            Message::Channel(channel, 0xb0, controller.as_int(), value.as_int())
+                        }
+                        MidiMessage::ProgramChange { program } => {
+                            Message::Channel(channel, 0xc0, program.as_int(), 0)
+                        }
+                        MidiMessage::PitchBend { bend } => {
+                            let value = bend.0.as_int();
+                            Message::Channel(channel, 0xe0, (value & 127) as u8, (value >> 7) as u8)
                         }
                         _ => continue,
                     }

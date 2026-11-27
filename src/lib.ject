@@ -4,8 +4,8 @@ export fn midi_info(path)
     return native.midi_info(path)
 end
 
-export fn open_player(path)
-    return native.audio_open(path)
+export fn open_player(path, soundfont=nil)
+    return native.audio_open(path, soundfont)
 end
 
 export fn playback(command="status", offset_ms=0)
