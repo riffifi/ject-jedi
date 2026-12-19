@@ -60,6 +60,11 @@ impl Transport {
             synth.reset();
         }
         self.voices.clear();
+        if self.seconds() >= self.song.duration {
+            self.event = self.song.events.len();
+            self.playing = false;
+            return;
+        }
         while let Some(&(time, message)) = self.song.events.get(self.event) {
             if time >= self.seconds() {
                 break;
@@ -279,6 +284,26 @@ fn stream<T: SizedSample + FromSample<f32>>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn seeking_to_the_end_stops_playback_and_clears_held_notes() {
+        let song = Song {
+            events: vec![(0.0, Message::On(0, 69, 100))],
+            duration: 0.2,
+            ..Song::default()
+        };
+        let mut transport = Transport::new(song, 48_000.0);
+        transport.playing = true;
+        transport.seek(0.1);
+        assert_eq!(transport.status()["active"], json!([69]));
+        transport.seek(0.2);
+        assert_eq!(transport.status()["position_ms"], json!(200));
+        assert_eq!(transport.status()["active"], json!([]));
+        assert_eq!(transport.status()["playing"], json!(false));
+
+        transport.seek(0.1);
+        assert_eq!(transport.status()["active"], json!([69]));
+    }
 
     #[test]
     fn generates_audio_and_reconstructs_notes_after_seek() {
